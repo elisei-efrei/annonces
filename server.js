@@ -1,65 +1,20 @@
 const express = require('express');
 const session = require('express-session');
-const crypto = require('node:crypto');
-const helmet = require('helmet');
 const db = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      baseUri: ["'self'"],
-      formAction: ["'self'"],
-      frameAncestors: ["'none'"],
-      objectSrc: ["'none'"],
-      scriptSrc: ["'self'"],
-      styleSrc: ["'self'"],
-      upgradeInsecureRequests: null
-    }
-  },
-  frameguard: { action: 'deny' },
-  ...(process.env.NODE_ENV === 'production' ? {} : { strictTransportSecurity: false })
-}));
 app.use(express.urlencoded({ extended: false }));
 app.use(session({
-  secret: 'secret',
+  secret: process.env.SESSION_SECRET || 'change-moi-en-dev',
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    sameSite: 'lax'
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production'
   }
 }));
-
-function csrfField(req) {
-  if (!req.session.csrfToken) {
-    req.session.csrfToken = crypto.randomBytes(32).toString('hex');
-  }
-  return `<input type="hidden" name="_csrf" value="${req.session.csrfToken}">`;
-}
-
-app.use((req, res, next) => {
-  if (req.method !== 'POST') return next();
-
-  const expectedToken = req.session.csrfToken;
-  const submittedToken = req.body._csrf;
-  const tokenPattern = /^[a-f0-9]{64}$/i;
-  if (
-    typeof expectedToken !== 'string' ||
-    typeof submittedToken !== 'string' ||
-    !tokenPattern.test(expectedToken) ||
-    !tokenPattern.test(submittedToken) ||
-    !crypto.timingSafeEqual(
-      Buffer.from(expectedToken, 'hex'),
-      Buffer.from(submittedToken, 'hex')
-    )
-  ) {
-    return res.status(403).send(page(req, 'Requête refusée', '<p>Jeton CSRF manquant ou invalide.</p>'));
-  }
-  next();
-});
 
 app.use((req, res, next) => {
   res.locals.user = req.session.user || null;
@@ -72,20 +27,16 @@ function page(req, titre, contenu) {
   if (user) {
     menu += ' | <a href="/annonces/new">Publier une annonce</a>';
     if (user.role === 'admin') menu += ' | <a href="/admin">Admin</a>';
-    menu += ' | Connecté : <b>' + user.username + '</b>';
+    menu += ' | Connecté : <b>' + user.username + '</b> | <a href="/logout">Déconnexion</a>';
   } else {
     menu += ' | <a href="/login">Connexion</a> | <a href="/register">Inscription</a>';
   }
-  const logoutForm = user
-    ? `<form method="POST" action="/logout">${csrfField(req)}<button type="submit">Déconnexion</button></form>`
-    : '';
   return `<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="utf-8"><title>${titre} - Mini Annonces</title></head>
 <body>
 <h1>Mini Annonces</h1>
 <p>${menu}</p>
-${logoutForm}
 <hr>
 <h2>${titre}</h2>
 ${contenu}
@@ -93,20 +44,11 @@ ${contenu}
 </html>`;
 }
 
-function esc(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function cube(a) {
   return `<td width="200" height="200" align="center" valign="middle">
-    <b>${esc(a.titre)}</b><br><br>
+    <b>${a.titre}</b><br><br>
     ${a.prix} €<br><br>
-    <small>par ${esc(a.username)}</small><br><br>
+    <small>par ${a.username}</small><br><br>
     <a href="/annonces/${a.id}">Voir</a>
   </td>`;
 }
@@ -141,7 +83,6 @@ app.get('/annonces/new', (req, res) => {
   if (!req.session.user) return res.redirect('/login');
   res.send(page(req, 'Publier une annonce', `
     <form method="POST" action="/annonces">
-      ${csrfField(req)}
       <p>Titre<br><input name="titre" required></p>
       <p>Description<br><textarea name="description" rows="5" cols="40"></textarea></p>
       <p>Prix (€)<br><input name="prix" type="number" step="0.01" required></p>
@@ -163,17 +104,16 @@ app.get('/annonces/:id', (req, res) => {
   if (req.session.user && req.session.user.id === annonce.user_id) {
     boutonSupprimer = `
       <form method="POST" action="/annonces/${annonce.id}/delete">
-        ${csrfField(req)}
         <button type="submit">Supprimer cette annonce</button>
       </form>`;
   }
   
-  res.send(page(req, esc(annonce.titre), `
+  res.send(page(req, annonce.titre, `
     <table border="1" cellpadding="15">
       <tr><td width="400">
         <p><b>Prix :</b> ${annonce.prix} €</p>
-        <p><b>Description :</b><br>${esc(annonce.description)}</p>
-        <p><b>Vendeur :</b> ${esc(annonce.username)}</p>
+        <p><b>Description :</b><br>${annonce.description || ''}</p>
+        <p><b>Vendeur :</b> ${annonce.username}</p>
         <p><b>Publiée le :</b> ${annonce.created_at}</p>
         <p><small>Annonce n°${annonce.id}</small></p>
       </td></tr>
@@ -200,7 +140,6 @@ app.post('/annonces/:id/delete', (req, res) => {
 app.get('/register', (req, res) => {
   res.send(page(req, 'Inscription', `
     <form method="POST" action="/register">
-      ${csrfField(req)}
       <p>Identifiant<br><input name="username" required></p>
       <p>Mot de passe<br><input name="password" type="password" required></p>
       <p><button type="submit">Créer mon compte</button></p>
@@ -221,7 +160,6 @@ app.post('/register', (req, res) => {
 app.get('/login', (req, res) => {
   res.send(page(req, 'Connexion', `
     <form method="POST" action="/login">
-      ${csrfField(req)}
       <p>Identifiant<br><input name="username" required></p>
       <p>Mot de passe<br><input name="password" type="password" required></p>
       <p><button type="submit">Se connecter</button></p>
@@ -245,7 +183,7 @@ app.post('/login', (req, res) => {
   res.redirect('/');
 });
 
-app.post('/logout', (req, res) => {
+app.get('/logout', (req, res) => {
   req.session.destroy(() => res.redirect('/'));
 });
 
