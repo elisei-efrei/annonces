@@ -49,21 +49,29 @@ function cube(a) {
 }
 
 app.get('/', (req, res) => {
-  const annonces = db.prepare(
-    'SELECT annonces.*, users.username FROM annonces JOIN users ON users.id = annonces.user_id ORDER BY annonces.id DESC'
-  ).all();
+  const q = (req.query.q || '').toString().trim();
+  const base = 'SELECT annonces.*, users.username FROM annonces JOIN users ON users.id = annonces.user_id';
+  const annonces = q
+    ? db.prepare(base + ' WHERE annonces.titre LIKE ? OR annonces.description LIKE ? ORDER BY annonces.id DESC').all('%' + q + '%', '%' + q + '%')
+    : db.prepare(base + ' ORDER BY annonces.id DESC').all();
+
+  const barre = `
+    <form method="GET" action="/">
+      <input name="q" placeholder="Rechercher une annonce" value="">
+      <button type="submit">Rechercher</button>
+      ${q ? ' <a href="/">Effacer</a>' : ''}
+    </form><br>`;
 
   if (annonces.length === 0) {
-    return res.send(page(req, 'Toutes les annonces', '<p>Aucune annonce pour le moment.</p>'));
+    return res.send(page(req, 'Toutes les annonces', barre + '<p>Aucune annonce trouvée.</p>'));
   }
-
 
   let lignes = '';
   for (let i = 0; i < annonces.length; i += 4) {
     lignes += '<tr>' + annonces.slice(i, i + 4).map(cube).join('') + '</tr>';
   }
   res.send(page(req, 'Toutes les annonces',
-    `<table border="1" cellspacing="10" cellpadding="10">${lignes}</table>`));
+    barre + `<table border="1" cellspacing="10" cellpadding="10">${lignes}</table>`));
 });
 
 app.get('/annonces/new', (req, res) => {
