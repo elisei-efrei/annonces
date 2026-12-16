@@ -39,11 +39,20 @@ ${contenu}
 </html>`;
 }
 
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function cube(a) {
   return `<td width="200" height="200" align="center" valign="middle">
-    <b>${a.titre}</b><br><br>
+    <b>${esc(a.titre)}</b><br><br>
     ${a.prix} €<br><br>
-    <small>par ${a.username}</small><br><br>
+    <small>par ${esc(a.username)}</small><br><br>
     <a href="/annonces/${a.id}">Voir</a>
   </td>`;
 }
@@ -103,12 +112,12 @@ app.get('/annonces/:id', (req, res) => {
       </form>`;
   }
   
-  res.send(page(req, annonce.titre, `
+  res.send(page(req, esc(annonce.titre), `
     <table border="1" cellpadding="15">
       <tr><td width="400">
         <p><b>Prix :</b> ${annonce.prix} €</p>
-        <p><b>Description :</b><br>${annonce.description || ''}</p>
-        <p><b>Vendeur :</b> ${annonce.username}</p>
+        <p><b>Description :</b><br>${esc(annonce.description)}</p>
+        <p><b>Vendeur :</b> ${esc(annonce.username)}</p>
         <p><b>Publiée le :</b> ${annonce.created_at}</p>
         <p><small>Annonce n°${annonce.id}</small></p>
       </td></tr>
