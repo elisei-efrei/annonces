@@ -1,0 +1,194 @@
+const express = require('express');
+const session = require('express-session');
+const db = require('./db');
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.urlencoded({ extended: false }));
+app.use(session({
+  secret: 'secret',
+  resave: false,
+  saveUninitialized: false
+}));
+
+app.use((req, res, next) => {
+  res.locals.user = req.session.user || null;
+  next();
+});
+
+function page(req, titre, contenu) {
+  const user = req.session.user;
+  let menu = '<a href="/">Accueil</a>';
+  if (user) {
+    menu += ' | <a href="/annonces/new">Publier une annonce</a>';
+    if (user.role === 'admin') menu += ' | <a href="/admin">Admin</a>';
+    menu += ' | Connecté : <b>' + user.username + '</b> | <a href="/logout">Déconnexion</a>';
+  } else {
+    menu += ' | <a href="/login">Connexion</a> | <a href="/register">Inscription</a>';
+  }
+  return `<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>${titre} - Mini Annonces</title></head>
+<body>
+<h1>Mini Annonces</h1>
+<p>${menu}</p>
+<hr>
+<h2>${titre}</h2>
+${contenu}
+</body>
+</html>`;
+}
+
+function cube(a) {
+  return `<td width="200" height="200" align="center" valign="middle">
+    <b>${a.titre}</b><br><br>
+    ${a.prix} €<br><br>
+    <small>par ${a.username}</small><br><br>
+    <a href="/annonces/${a.id}">Voir</a>
+  </td>`;
+}
+
+app.get('/', (req, res) => {
+  const annonces = db.prepare(
+    'SELECT annonces.*, users.username FROM annonces JOIN users ON users.id = annonces.user_id ORDER BY annonces.id DESC'
+  ).all();
+
+  if (annonces.length === 0) {
+    return res.send(page(req, 'Toutes les annonces', '<p>Aucune annonce pour le moment.</p>'));
+  }
+
+
+  let lignes = '';
+  for (let i = 0; i < annonces.length; i += 4) {
+    lignes += '<tr>' + annonces.slice(i, i + 4).map(cube).join('') + '</tr>';
+  }
+  res.send(page(req, 'Toutes les annonces',
+    `<table border="1" cellspacing="10" cellpadding="10">${lignes}</table>`));
+});
+
+app.get('/annonces/new', (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+  res.send(page(req, 'Publier une annonce', `
+    <form method="POST" action="/annonces">
+      <p>Titre<br><input name="titre" required></p>
+      <p>Description<br><textarea name="description" rows="5" cols="40"></textarea></p>
+      <p>Prix (€)<br><input name="prix" type="number" step="0.01" required></p>
+      <p><button type="submit">Publier</button></p>
+    </form>`));
+});
+
+app.get('/annonces/:id', (req, res) => {
+  const sql = 'SELECT annonces.*, users.username FROM annonces JOIN users ON users.id = annonces.user_id WHERE annonces.id = ' + req.params.id;
+  let annonce;
+  try {
+    annonce = db.prepare(sql).get();
+  } catch (e) {
+    return res.status(500).send(page(req, 'Erreur', '<pre>' + e.message + '</pre>'));
+  }
+  if (!annonce) return res.status(404).send(page(req, 'Introuvable', '<p>Cette annonce n\'existe pas.</p>'));
+
+  let boutonSupprimer = '';
+  if (req.session.user && req.session.user.id === annonce.user_id) {
+    boutonSupprimer = `
+      <form method="POST" action="/annonces/${annonce.id}/delete">
+        <button type="submit">Supprimer cette annonce</button>
+      </form>`;
+  }
+  
+  res.send(page(req, annonce.titre, `
+    <table border="1" cellpadding="15">
+      <tr><td width="400">
+        <p><b>Prix :</b> ${annonce.prix} €</p>
+        <p><b>Description :</b><br>${annonce.description || ''}</p>
+        <p><b>Vendeur :</b> ${annonce.username}</p>
+        <p><b>Publiée le :</b> ${annonce.created_at}</p>
+        <p><small>Annonce n°${annonce.id}</small></p>
+      </td></tr>
+    </table>
+    ${boutonSupprimer}
+    <p><a href="/">Retour à la liste</a></p>`));
+});
+
+app.post('/annonces', (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+  const { titre, description, prix } = req.body;
+  const result = db.prepare('INSERT INTO annonces (titre, description, prix, user_id) VALUES (?, ?, ?, ?)')
+    .run(titre, description, prix, req.session.user.id);
+  res.redirect('/annonces/' + result.lastInsertRowid);
+});
+
+app.post('/annonces/:id/delete', (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+  db.prepare('DELETE FROM annonces WHERE id = ? AND user_id = ?')
+    .run(req.params.id, req.session.user.id);
+  res.redirect('/');
+});
+
+app.get('/register', (req, res) => {
+  res.send(page(req, 'Inscription', `
+    <form method="POST" action="/register">
+      <p>Identifiant<br><input name="username" required></p>
+      <p>Mot de passe<br><input name="password" type="password" required></p>
+      <p><button type="submit">Créer mon compte</button></p>
+    </form>`));
+});
+
+app.post('/register', (req, res) => {
+  const { username, password } = req.body;
+  try {
+    const result = db.prepare('INSERT INTO users (username, password) VALUES (?, ?)').run(username, password);
+    req.session.user = { id: result.lastInsertRowid, username, role: 'user' };
+    res.redirect('/');
+  } catch (e) {
+    res.send(page(req, 'Inscription', '<p>Cet identifiant est déjà pris.</p><p><a href="/register">Réessayer</a></p>'));
+  }
+});
+
+app.get('/login', (req, res) => {
+  res.send(page(req, 'Connexion', `
+    <form method="POST" action="/login">
+      <p>Identifiant<br><input name="username" required></p>
+      <p>Mot de passe<br><input name="password" type="password" required></p>
+      <p><button type="submit">Se connecter</button></p>
+    </form>`));
+});
+
+app.post('/login', (req, res) => {
+  const { username, password } = req.body;
+  const sql = "SELECT * FROM users WHERE username = '" + username + "' AND password = '" + password + "'";
+  let user;
+  try {
+    user = db.prepare(sql).get();
+  } catch (e) {
+    return res.status(500).send(page(req, 'Erreur', '<pre>' + e.message + '</pre>'));
+  }
+  if (!user) {
+    return res.send(page(req, 'Connexion', '<p>Identifiant ou mot de passe incorrect.</p><p><a href="/login">Réessayer</a></p>'));
+  }
+  console.log('Connexion de ' + username + ' avec le mot de passe ' + password);
+  req.session.user = { id: user.id, username: user.username, role: user.role };
+  res.redirect('/');
+});
+
+app.get('/logout', (req, res) => {
+  req.session.destroy(() => res.redirect('/'));
+});
+
+app.get('/admin', (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+  if (req.session.user.role !== 'admin') {
+    return res.status(403).send(page(req, 'Accès refusé', '<p>Page réservée à l\'administrateur.</p>'));
+  }
+  const users = db.prepare('SELECT * FROM users ORDER BY id').all();
+  const lignes = users.map(u =>
+    `<tr><td>${u.id}</td><td>${u.username}</td><td>${u.password}</td><td>${u.role}</td></tr>`).join('');
+  res.send(page(req, 'Administration - Liste des comptes', `
+    <table border="1" cellpadding="8">
+      <tr><th>ID</th><th>Identifiant</th><th>Mot de passe</th><th>Rôle</th></tr>
+      ${lignes}
+    </table>`));
+});
+
+app.listen(PORT, () => {
+  console.log('Mini Annonces démarré sur http://localhost:' + PORT);
+});

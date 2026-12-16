@@ -1,0 +1,14 @@
+{
+  "name": "mini-annonces",
+  "version": "1.0.0",
+  "description": "Mini-site de petites annonces - Projet final Sécurité des applications (phase 1, sans sécurité)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.0",
+    "express-session": "^1.18.0"
+  }
+}
